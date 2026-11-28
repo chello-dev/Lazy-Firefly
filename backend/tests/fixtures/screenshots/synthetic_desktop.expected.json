@@ -1,0 +1,10 @@
+{
+  "today": "2026-11-27",
+  "transactions": [
+    {"date": "2026-11-26", "amount": "-23.47", "counterparty": "REWE Markt GmbH"},
+    {"date": "2026-11-25", "amount": "3250.00", "counterparty": "ACME Software GmbH"},
+    {"date": "2026-11-24", "amount": "-89.00", "counterparty": "Stadtwerke München"},
+    {"date": "2026-11-24", "amount": "-49.99", "counterparty": "Amazon EU S.a.r.l."},
+    {"date": "2026-11-22", "amount": "15.50", "counterparty": "Max Mustermann"}
+  ]
+}

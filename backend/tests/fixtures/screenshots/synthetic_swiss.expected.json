@@ -1,0 +1,10 @@
+{
+  "today": "2026-11-27",
+  "transactions": [
+    {"date": "2026-11-27", "amount": "-84.35", "counterparty": "Migros Zürich HB"},
+    {"date": "2026-11-26", "amount": "-190.00", "counterparty": "SBB CFF FFS"},
+    {"date": "2026-11-25", "amount": "7850.00", "counterparty": "Muster AG"},
+    {"date": "2026-11-24", "amount": "-1049.90", "counterparty": "Swisscom (Schweiz) AG"},
+    {"date": "2026-11-23", "amount": "45.50", "counterparty": "TWINT Anna Beispiel"}
+  ]
+}

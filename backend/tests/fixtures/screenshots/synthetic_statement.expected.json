@@ -1,0 +1,10 @@
+{
+  "today": "2026-11-27",
+  "transactions": [
+    {"date": "2026-11-03", "amount": "-12.40", "counterparty": "Coop Pronto Zürich"},
+    {"date": "2026-11-05", "amount": "7850.00", "counterparty": "Muster AG"},
+    {"date": "2026-11-07", "amount": "-1234.50", "counterparty": "Zürcher Kantonalbank Hypothek"},
+    {"date": "2026-11-12", "amount": "-50.00", "counterparty": "SBB CFF FFS"},
+    {"date": "2026-11-18", "amount": "-219.00", "counterparty": "Galaxus.ch"}
+  ]
+}

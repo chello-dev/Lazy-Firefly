@@ -1,0 +1,9 @@
+{
+  "today": "2026-11-27",
+  "transactions": [
+    {"date": "2026-11-27", "amount": "-12.89", "counterparty": "Lidl"},
+    {"date": "2026-11-26", "amount": "-34.90", "counterparty": "Deutsche Bahn"},
+    {"date": "2026-11-26", "amount": "450.00", "counterparty": "Erika Musterfrau"},
+    {"date": "2026-11-23", "amount": "-13.99", "counterparty": "Netflix"}
+  ]
+}
