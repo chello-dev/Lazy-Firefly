@@ -15,7 +15,8 @@ export default function Import() {
   const navigate = useNavigate()
 
   useEffect(() => {
-    api.get<Profile[]>('/api/profiles').then(setProfiles).catch(() => {})
+    api.get<Profile[]>('/api/profiles').then(setProfiles)
+      .catch((e: Error) => setError(`Couldn't load bank profiles, so detection runs without them: ${e.message}`))
     api.get<Meta>('/api/firefly/meta').then(setMeta).catch(() => {})
   }, [])
 
@@ -56,7 +57,8 @@ export default function Import() {
   return (
     <section className="page narrow">
       <h1>Import screenshots or PDFs</h1>
-      <div
+      <button
+        type="button"
         className={`dropzone ${dragging ? 'over' : ''}`}
         onClick={() => input.current?.click()}
         onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
@@ -65,8 +67,9 @@ export default function Import() {
       >
         <strong>Drop screenshots or PDF statements here</strong>
         <span>or click to choose files, or paste with ⌘V · PDFs are split into pages</span>
-        <input ref={input} type="file" accept="image/*,application/pdf,.pdf" multiple hidden onChange={(e) => e.target.files && add(e.target.files)} />
-      </div>
+      </button>
+      <input ref={input} type="file" accept="image/*,application/pdf,.pdf" multiple hidden
+        onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = '' }} />
 
       {files.length > 0 && (
         <ul className="filelist">
@@ -74,7 +77,7 @@ export default function Import() {
             <li key={i}>
               {previews[i] ? <img src={previews[i]!} alt="" /> : <div className="pdf-tile">PDF</div>}
               <span>{f.name}</span>
-              <button className="link" onClick={() => setFiles(files.filter((_, j) => j !== i))}>remove</button>
+              <button className="link" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>Remove</button>
             </li>
           ))}
         </ul>

@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, FLAG_LABELS, FLAG_TONE, formatAmount, type BatchDetail, type Meta, type Txn } from '../api'
+import {
+  api, BATCH_STATUS_LABELS, batchTitle, FLAG_LABELS, FLAG_TONE, formatAmount, pushSummary, TXN_TYPE_LABELS,
+  type BatchDetail, type Meta, type Txn,
+} from '../api'
+import MoreMenu from '../components/MoreMenu'
 import Screenshot, { Lightbox } from '../components/Screenshot'
 
 const IMAGE_STEPS: Record<string, string> = {
-  queued: 'waiting', ocr: 'reading text', extracting: 'extracting with LLM', done: 'done', error: 'failed',
+  queued: 'Waiting', ocr: 'Reading text', extracting: 'Extracting with LLM', done: 'Done', error: 'Failed',
 }
 
 export default function Review() {
@@ -77,9 +81,7 @@ export default function Review() {
     setMessage(null)
     try {
       const { results } = await api.post<{ results: { status: string; error: string | null }[] }>(`/api/batches/${id}/push`)
-      const ok = results.filter((r) => r.status === 'pushed').length
-      const failed = results.length - ok
-      setMessage({ tone: failed ? 'warn' : 'ok', text: `${ok} pushed to Firefly${failed ? `, ${failed} failed` : ''}.` })
+      setMessage(pushSummary(results))
     } catch (e) {
       setMessage({ tone: 'bad', text: (e as Error).message })
     }
@@ -104,13 +106,13 @@ export default function Review() {
   return (
     <section className="page review">
       <div className="review-head">
-        <h1>Batch #{data.batch.id} <span className={`status ${status}`}>{status}</span></h1>
+        <h1>{batchTitle(data.batch, data.images)} <span className={`status ${status}`}>{BATCH_STATUS_LABELS[data.batch.status]}</span></h1>
         <label className="inline">
           Firefly account
           <select value={data.batch.asset_account_id ?? ''} disabled={busy || processing}
             title={processing ? 'Available when processing has finished' : undefined}
             onChange={(e) => setAccount(e.target.value)}>
-            <option value="">— choose —</option>
+            <option value="">Choose an account</option>
             {meta?.assets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </label>
@@ -120,12 +122,18 @@ export default function Review() {
             Review one by one ({txns.filter((t) => t.reviewed || t.status === 'pushed').length}/{txns.length})
           </Link>
         )}
-        <button disabled={busy || processing} onClick={() => action(`/api/batches/${id}/reprocess`, 'Run OCR and extraction again? Your edits will be lost.')}>Reprocess</button>
-        {txns.some((t) => t.status === 'pushed') && (
-          <button disabled={busy} onClick={() => action(`/api/batches/${id}/undo`, 'Delete all pushed transactions of this batch from Firefly?')}>Undo pushed</button>
-        )}
+        <MoreMenu items={[
+          {
+            label: 'Reprocess…', disabled: busy || processing,
+            onSelect: () => action(`/api/batches/${id}/reprocess`, 'Run OCR and extraction again? Your edits in this import will be lost.'),
+          },
+          ...(txns.some((t) => t.status === 'pushed') ? [{
+            label: 'Undo push…', destructive: true, disabled: busy,
+            onSelect: () => action(`/api/batches/${id}/undo`, 'Delete every transaction this import pushed to Firefly? This can\'t be undone.'),
+          }] : []),
+        ]} />
         <button className="primary" disabled={busy || processing || !selectedCount} onClick={push}>
-          Push {selectedCount} ({formatAmount(total.toFixed(2), currency)})
+          Push {selectedCount} to Firefly ({formatAmount(total.toFixed(2), currency)})
         </button>
       </div>
       {data.batch.error && <p className="notice bad">{data.batch.error}</p>}
@@ -167,12 +175,17 @@ export default function Review() {
                 : `Matching accounts, checking duplicates${step ? ` and ${step}` : ''}… the account and push controls unlock when this finishes.`}
             </p>
           )}
-          {!processing && !txns.length && <p className="muted">No transactions found.</p>}
+          {!processing && !txns.length && (
+            <p className="muted">
+              No transactions found. Check the bank profile's layout hints in <Link to="/settings">Settings</Link>,
+              then choose More › Reprocess.
+            </p>
+          )}
           {txns.length > 0 && (
             <table className="grid edit">
               <thead>
                 <tr>
-                  <th><input type="checkbox" checked={txns.filter((t) => t.status !== 'pushed').every((t) => t.selected)}
+                  <th><input type="checkbox" aria-label="Select all rows" checked={txns.filter((t) => t.status !== 'pushed').every((t) => t.selected)}
                     onChange={(e) => txns.filter((t) => t.status !== 'pushed' && t.selected !== e.target.checked).forEach((t) => patch(t, { selected: e.target.checked }))} /></th>
                   <th>Date</th><th>Amount</th><th>Counterparty</th><th>Purpose</th><th>Type</th>
                   <th>Account</th><th>Category</th><th>Budget</th><th>Status</th>
@@ -183,7 +196,7 @@ export default function Review() {
                   <Row key={t.id} txn={t} meta={meta} onPatch={patch}
                     active={hover === t.id}
                     onHover={(h) => { setHover(h ? t.id : null); if (h) { const i = data.images.findIndex((im) => im.id === t.image_id); if (i >= 0) setImageIdx(i) } }}
-                    onUndo={() => action(`/api/transactions/${t.id}/undo`, 'Delete this transaction from Firefly?')} />
+                    onUndo={() => action(`/api/transactions/${t.id}/undo`, 'Delete this transaction from Firefly? This can\'t be undone.')} />
                 ))}
               </tbody>
             </table>
@@ -202,63 +215,67 @@ interface RowProps {
 function Row({ txn: t, meta, active, onPatch, onHover, onUndo }: RowProps) {
   const locked = t.status === 'pushed'
   const accounts = t.type === 'transfer' ? meta?.assets : t.type === 'deposit' ? meta?.revenue : meta?.expense
+  const name = t.counterparty || `row ${t.position + 1}`
   const text = (field: 'counterparty' | 'purpose') => (
     <input defaultValue={t[field]} disabled={locked} key={`${t.id}-${field}-${t[field]}`}
+      aria-label={field === 'counterparty' ? `Counterparty, row ${t.position + 1}` : `Purpose, ${name}`}
       onBlur={(e) => e.target.value !== t[field] && onPatch(t, { [field]: e.target.value })} />
   )
 
   return (
     <tr className={`${active ? 'active' : ''} ${!t.selected && !locked ? 'dim' : ''} ${locked ? 'locked' : ''}`}
-      onMouseEnter={() => onHover(true)} onMouseLeave={() => onHover(false)}>
-      <td><input type="checkbox" checked={t.selected} disabled={locked} onChange={(e) => onPatch(t, { selected: e.target.checked })} /></td>
+      onMouseEnter={() => onHover(true)} onMouseLeave={() => onHover(false)}
+      onFocus={() => onHover(true)}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onHover(false) }}>
+      <td><input type="checkbox" aria-label={`Include ${name}`} checked={t.selected} disabled={locked} onChange={(e) => onPatch(t, { selected: e.target.checked })} /></td>
       <td>
-        <input type="date" value={t.date ?? ''} disabled={locked} title={`OCR: ${t.date_raw}`}
+        <input type="date" aria-label={`Date, ${name}`} value={t.date ?? ''} disabled={locked} title={`OCR: ${t.date_raw}`}
           className={t.flags.includes('date_error') ? 'invalid' : ''}
           onChange={(e) => e.target.value && onPatch(t, { date: e.target.value })} />
       </td>
       <td>
         <input className={`amount ${Number(t.amount) < 0 ? 'neg' : 'pos'} ${t.flags.includes('amount_error') ? 'invalid' : ''}`}
           defaultValue={t.amount ?? ''} key={`${t.id}-amt-${t.amount}`} disabled={locked} title={`OCR: ${t.amount_raw}`}
+          aria-label={`Amount, ${name}`} inputMode="decimal"
           onBlur={(e) => e.target.value && e.target.value !== t.amount && onPatch(t, { amount: e.target.value })} />
       </td>
       <td>{text('counterparty')}</td>
       <td>{text('purpose')}</td>
       <td>
-        <select value={t.type} disabled={locked} onChange={(e) => onPatch(t, { type: e.target.value as Txn['type'], counterparty_account_id: null })}>
-          <option value="withdrawal">withdrawal</option>
-          <option value="deposit">deposit</option>
-          <option value="transfer">transfer</option>
+        <select aria-label={`Type, ${name}`} value={t.type} disabled={locked} onChange={(e) => onPatch(t, { type: e.target.value as Txn['type'], counterparty_account_id: null })}>
+          {Object.entries(TXN_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </td>
       <td>
-        <select value={t.counterparty_account_id ?? ''} disabled={locked} onChange={(e) => onPatch(t, { counterparty_account_id: e.target.value || null })}>
-          <option value="">{t.type === 'transfer' ? '— choose —' : `new: ${t.counterparty.slice(0, 24)}`}</option>
+        <select aria-label={`Account, ${name}`} value={t.counterparty_account_id ?? ''} disabled={locked} onChange={(e) => onPatch(t, { counterparty_account_id: e.target.value || null })}>
+          <option value="">{t.type === 'transfer' ? 'Choose an account' : `New: ${t.counterparty.slice(0, 24)}`}</option>
           {accounts?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
         </select>
       </td>
       <td>
-        <select value={t.category ?? ''} disabled={locked || t.type === 'transfer'} onChange={(e) => onPatch(t, { category: e.target.value || null })}>
+        <select aria-label={`Category, ${name}`} value={t.category ?? ''} disabled={locked || t.type === 'transfer'} onChange={(e) => onPatch(t, { category: e.target.value || null })}>
           <option value="">—</option>
           {meta?.categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
         </select>
       </td>
       <td>
-        <select value={t.budget_id ?? ''} disabled={locked || t.type !== 'withdrawal'} onChange={(e) => onPatch(t, { budget_id: e.target.value || null })}>
+        <select aria-label={`Budget, ${name}`} value={t.budget_id ?? ''} disabled={locked || t.type !== 'withdrawal'} onChange={(e) => onPatch(t, { budget_id: e.target.value || null })}>
           <option value="">—</option>
           {meta?.budgets.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
       </td>
       <td className="flags">
-        {t.reviewed && t.status !== 'pushed' && <span className="chip info">reviewed</span>}
+        {t.reviewed && t.status !== 'pushed' && <span className="chip info">Reviewed</span>}
         {t.flags.map((f) => <span key={f} className={`chip ${FLAG_TONE[f] ?? 'info'}`}>{FLAG_LABELS[f] ?? f}</span>)}
         {t.status === 'pushed' && (
           <>
-            <span className="chip ok">pushed</span>
-            <button className="link" onClick={onUndo}>undo</button>
+            <span className="chip ok">Pushed</span>
+            <button className="link" onClick={onUndo} aria-label={`Undo push of ${name}`}>Undo</button>
           </>
         )}
-        {t.status === 'error' && <span className="chip bad" title={t.error ?? ''}>{t.error}</span>}
-        <Link className="link small" to={`/batches/${t.batch_id}/step?row=${t.id}`} title="Check this row with its source">check</Link>
+        {t.status === 'error' && <span className="chip bad" title={t.error ?? ''}>Failed: {t.error}</span>}
+        <Link className="link small" to={`/batches/${t.batch_id}/step?row=${t.id}`} title="Check this row with its source"
+          aria-label={`Check ${name} with its source`}>Check</Link>
       </td>
     </tr>
   )

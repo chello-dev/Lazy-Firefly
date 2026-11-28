@@ -76,16 +76,43 @@ export const api = {
 }
 
 export const FLAG_LABELS: Record<Flag, string> = {
-  date_error: 'date unreadable',
-  amount_error: 'amount unreadable',
-  sign_inferred: 'sign inferred',
-  low_confidence: 'low OCR confidence',
-  duplicate: 'already in Firefly',
-  duplicate_in_batch: 'duplicate in batch',
-  transfer: 'transfer',
-  rule: 'rule applied',
-  no_account: 'no account',
-  vlm_corrected: 'VLM corrected',
+  date_error: 'Date unreadable',
+  amount_error: 'Amount unreadable',
+  sign_inferred: 'Sign inferred',
+  low_confidence: 'Low OCR confidence',
+  duplicate: 'Already in Firefly',
+  duplicate_in_batch: 'Duplicate in import',
+  transfer: 'Transfer',
+  rule: 'Rule applied',
+  no_account: 'No account',
+  vlm_corrected: 'Corrected by vision model',
+}
+
+export const BATCH_STATUS_LABELS: Record<Batch['status'], string> = {
+  queued: 'Queued', processing: 'Processing', review: 'Needs review', done: 'Done', error: 'Failed',
+}
+
+export const TXN_TYPE_LABELS: Record<Txn['type'], string> = {
+  withdrawal: 'Withdrawal', deposit: 'Deposit', transfer: 'Transfer',
+}
+
+/** Names an import by what people recognise: when it was made and how many files it held. */
+export function batchTitle(batch: Batch, images: { filename: string; source_pdf: string | null }[]): string {
+  const when = new Date(batch.created_at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const files = new Set(images.map((im) => im.source_pdf ?? im.filename)).size
+  return `Import · ${when}${files ? ` · ${files} file${files === 1 ? '' : 's'}` : ''}`
+}
+
+/** One wording for push results, wherever the push was started. */
+export function pushSummary(results: { status: string }[]): { tone: 'ok' | 'warn'; text: string } {
+  const ok = results.filter((r) => r.status === 'pushed').length
+  const failed = results.length - ok
+  return { tone: failed ? 'warn' : 'ok', text: `${ok} pushed to Firefly${failed ? `, ${failed} failed — see the rows marked Failed` : ''}.` }
+}
+
+/** Smooth scrolling only when the person hasn't asked for reduced motion. */
+export function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
 }
 
 export const FLAG_TONE: Record<Flag, 'bad' | 'warn' | 'info'> = {

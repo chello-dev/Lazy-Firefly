@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
-  accountsFor, api, createPatchQueue, FLAG_LABELS, FLAG_TONE, formatAmount,
-  type BatchDetail, type ImageInfo, type Meta, type OcrLine, type Txn,
+  accountsFor, api, BATCH_STATUS_LABELS, batchTitle, createPatchQueue, FLAG_LABELS, FLAG_TONE, formatAmount,
+  pushSummary, TXN_TYPE_LABELS, type BatchDetail, type ImageInfo, type Meta, type OcrLine, type Txn,
 } from '../api'
 
 type Filter = 'all' | 'open' | 'attention'
@@ -13,7 +13,6 @@ const CONTEXT_LEVELS = [0.8, 3, 8, Infinity]
 export default function Step() {
   const { id } = useParams()
   const [params, setParams] = useSearchParams()
-  const navigate = useNavigate()
   const [data, setData] = useState<BatchDetail | null>(null)
   const [meta, setMeta] = useState<Meta | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
@@ -90,7 +89,9 @@ export default function Step() {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const typing = e.target instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)
-      if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
+      // Enter confirms only from a text field or with nothing focused; links, selects and buttons keep their own Enter.
+      const confirmTarget = e.target === document.body || (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox')
+      if (e.key === 'Enter' && confirmTarget) {
         e.preventDefault()
         decide(true)
       } else if (!typing) {
@@ -118,8 +119,7 @@ export default function Step() {
     setMessage(null)
     try {
       const { results } = await api.post<{ results: { status: string }[] }>(`/api/batches/${id}/push`)
-      const ok = results.filter((r) => r.status === 'pushed').length
-      setMessage({ tone: ok === results.length ? 'ok' : 'warn', text: `${ok} of ${results.length} pushed to Firefly.` })
+      setMessage(pushSummary(results))
     } catch (e) {
       setMessage({ tone: 'bad', text: (e as Error).message })
     }
@@ -136,26 +136,26 @@ export default function Step() {
   return (
     <section className="page step">
       <div className="review-head">
-        <h1>Batch #{data.batch.id} <span className={`status ${status}`}>{status}</span></h1>
+        <h1>{batchTitle(data.batch, data.images)} <span className={`status ${status}`}>{BATCH_STATUS_LABELS[data.batch.status]}</span></h1>
         <label className="inline">
           Firefly account
           <select value={data.batch.asset_account_id ?? ''} disabled={busy || processing} onChange={(e) => setAccount(e.target.value)}>
-            <option value="">— choose —</option>
+            <option value="">Choose an account</option>
             {meta?.assets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </label>
         <label className="inline">
           Show
           <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
-            <option value="all">all rows</option>
-            <option value="open">not yet reviewed</option>
-            <option value="attention">needs attention</option>
+            <option value="all">All rows</option>
+            <option value="open">Not yet reviewed</option>
+            <option value="attention">Needs attention</option>
           </select>
         </label>
         <div className="spacer" />
         <Link to={`/batches/${id}`}>Table view</Link>
         <button className="primary" disabled={busy || processing || !toPush.length} onClick={push}>
-          Push {toPush.length} ({formatAmount(toPush.reduce((s, t) => s + Number(t.amount ?? 0), 0).toFixed(2), txns[0]?.currency)})
+          Push {toPush.length} to Firefly ({formatAmount(toPush.reduce((s, t) => s + Number(t.amount ?? 0), 0).toFixed(2), txns[0]?.currency)})
         </button>
       </div>
 
@@ -170,23 +170,42 @@ export default function Step() {
       {message && <p className={`notice ${message.tone}`}>{message.text}</p>}
       {allDone && (
         <p className="notice ok">
-          All rows reviewed. {toPush.length} selected for Firefly — push them with the button above, or check the <Link to={`/batches/${id}`}>table view</Link>.
+          All rows reviewed. {toPush.length} selected — choose Push to Firefly above, or check them in the <Link to={`/batches/${id}`}>table view</Link>.
         </p>
       )}
 
       {!txn && !processing && (
-        <p className="muted">{filter === 'all' ? 'No transactions in this batch.' : 'No rows match this filter.'}</p>
+        <p className="muted">
+          {filter === 'all'
+            ? <>No transactions in this import. Open the <Link to={`/batches/${id}`}>table view</Link> to reprocess it.</>
+            : <>No rows match this filter. <button className="link" onClick={() => setFilter('all')}>Show all rows</button></>}
+        </p>
       )}
 
       {txn && image && (
         <>
           <SourceCrop key={`${txn.id}-${context}`} image={image} source={sourceLines(image, txn)} context={CONTEXT_LEVELS[context]} />
-          <div className="crop-tools">
-            <span className="muted small">Context:</span>
-            {['row', 'more', 'section', 'page'].map((label, i) => (
-              <button key={label} className={context === i ? 'active' : ''} onClick={() => setContext(i)}>{label}</button>
+          <div className="crop-tools" role="group" aria-label="Context around the row">
+            <span className="muted small"><kbd>C</kbd>Context:</span>
+            {['Row', 'More', 'Section', 'Page'].map((label, i) => (
+              <button key={label} className={context === i ? 'active' : ''} aria-pressed={context === i} onClick={() => setContext(i)}>{label}</button>
             ))}
             <span className="muted small">{image.filename}{image.text_source === 'pdf' ? ' · PDF text layer' : ''}</span>
+          </div>
+
+          <div className="step-actions">
+            <button onClick={() => goTo(index - 1)} disabled={index === 0}>← Previous</button>
+            <div className="spacer" />
+            {txn.status === 'pushed' ? (
+              <span className="chip ok">Already pushed</span>
+            ) : (
+              <>
+                <button onClick={() => decide(false)}>Skip row <kbd>S</kbd></button>
+                <button className="primary" onClick={() => decide(true)}>Confirm &amp; next <kbd>↵</kbd></button>
+              </>
+            )}
+            <div className="spacer" />
+            <button onClick={() => goTo(index + 1)} disabled={index >= visible.length - 1}>Next →</button>
           </div>
 
           <div className="step-body">
@@ -203,25 +222,6 @@ export default function Step() {
               </div>
             </aside>
           </div>
-
-          <div className="step-actions">
-            <button onClick={() => goTo(index - 1)} disabled={index === 0}>← Previous</button>
-            <div className="spacer" />
-            {txn.status === 'pushed' ? (
-              <span className="chip ok">already pushed</span>
-            ) : (
-              <>
-                <button onClick={() => decide(false)}>Skip row <kbd>S</kbd></button>
-                <button className="primary" onClick={() => decide(true)}>Confirm &amp; next <kbd>↵</kbd></button>
-              </>
-            )}
-            <div className="spacer" />
-            <button onClick={() => goTo(index + 1)} disabled={index >= visible.length - 1}>Next →</button>
-          </div>
-          <p className="muted small center">
-            ↵ confirm · S skip · ← → previous/next · C more context ·{' '}
-            <button className="link" onClick={() => navigate(`/batches/${id}`)}>back to table</button>
-          </p>
         </>
       )}
     </section>
@@ -270,7 +270,7 @@ function SourceCrop({ image, source, context }: { image: ImageInfo; source: { id
   const highlighted = new Set(lineIds)
   return (
     <div className="crop-frame">
-      <div className="crop" style={{ aspectRatio: `${ratio}`, width: `min(100%, ${ratio * 55}vh)` }}>
+      <div className="crop" style={{ aspectRatio: `${ratio}`, width: `min(100%, ${ratio * 45}vh)` }}>
         <div className="crop-inner" style={{ width: `${100 / cw}%`, left: `${(-x0 / cw) * 100}%`, top: `${(-y0 / ch) * 100}%` }}>
           <img src={`/api/images/${image.id}/file?s=${image.status}`} alt="" draggable={false} />
           <svg viewBox="0 0 1 1" preserveAspectRatio="none">
@@ -306,10 +306,10 @@ function TxnForm({ txn: t, meta, onPatch }: { txn: Txn; meta: Meta | null; onPat
   return (
     <div className="step-form">
       <div className="flags">
-        {t.selected ? <span className="chip ok">will be pushed</span> : <span className="chip warn">skipped</span>}
-        {t.reviewed && <span className="chip info">reviewed</span>}
+        {t.selected ? <span className="chip ok">Will be pushed</span> : <span className="chip warn">Skipped</span>}
+        {t.reviewed && <span className="chip info">Reviewed</span>}
         {t.flags.map((f) => <span key={f} className={`chip ${FLAG_TONE[f] ?? 'info'}`}>{FLAG_LABELS[f] ?? f}</span>)}
-        {t.status === 'error' && <span className="chip bad">{t.error}</span>}
+        {t.status === 'error' && <span className="chip bad">Failed: {t.error}</span>}
       </div>
       <div className="form-grid two">
         <label>
@@ -338,15 +338,13 @@ function TxnForm({ txn: t, meta, onPatch }: { txn: Txn; meta: Meta | null; onPat
         <label>
           Type
           <select value={t.type} disabled={locked} onChange={(e) => onPatch(t, { type: e.target.value as Txn['type'], counterparty_account_id: null })}>
-            <option value="withdrawal">withdrawal</option>
-            <option value="deposit">deposit</option>
-            <option value="transfer">transfer</option>
+            {Object.entries(TXN_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
         <label>
           {t.type === 'transfer' ? 'Other own account' : 'Firefly counterparty account'}
           <select value={t.counterparty_account_id ?? ''} disabled={locked} onChange={(e) => onPatch(t, { counterparty_account_id: e.target.value || null })}>
-            <option value="">{t.type === 'transfer' ? '— choose —' : `new: ${t.counterparty.slice(0, 30)}`}</option>
+            <option value="">{t.type === 'transfer' ? 'Choose an account' : `New: ${t.counterparty.slice(0, 30)}`}</option>
             {accountsFor(t.type, meta).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </label>
